@@ -20,6 +20,7 @@ class FileAudit
 	public static $added_modified_maybe_non_executables = array();
 	public static $modified_same_executables            = array();
 	public static $modified_different_executables       = array();
+	public static $deleted_files                        = array();
 
 	// public update date
 	public static $core_upgrade_datetime   = '';
@@ -30,6 +31,25 @@ class FileAudit
 	// private files
 	private static $current_files  = array();
 	private static $past_files     = array();
+	private static $snapshot_dir   = 'furui';
+	private static $snapshot_file  = 'file-list.php';
+	private static $snapshot_guard = "<?php exit; ?>\n";
+	private static $snapshot_directory_path = null;
+	private static $hash_extensions = array(
+		'php',
+		'phtml',
+		'phar',
+		'js',
+		'html',
+		'htm',
+		'htaccess',
+		'conf',
+		'inc',
+		'sh',
+		'pl',
+		'py',
+		'cgi',
+	);
 
 	// private modified files
 	private static $modified_all       = array();
@@ -57,17 +77,22 @@ class FileAudit
 	{
 		// set past/current file list
 		static::setPastFiles();
-		static::setCurrentFiles();
+		static::scanCurrentFiles();
 
 		// at the first run (= install)
-		if (empty(self::$past_files)) return;
+		if (empty(self::$past_files))
+		{
+			static::saveCurrentFiles();
+			static::deleteLegacyTransient();
+			return;
+		}
 
 		// set update Year/Month/Date/Hour
 		static::setUpdateDatetime();
 
 		// record check time after get latest check time to compare
-		update_option('furui_latest_check_time', self::dateString(time()));
-		update_option('furui_latest_check_utime', self::getLocaltime(time()));
+		Option::update('furui_latest_check_time', self::dateString(time()));
+		Option::update('furui_latest_check_utime', self::getLocaltime(time()));
 
 		// check modified files
 		self::setModified();
@@ -81,20 +106,32 @@ class FileAudit
 		// Increase of files
 		self::setAdded();
 
+		// Deletion of files
+		self::setDeleted();
+
 		// Increasing and changing executables/non-executables files
 		self::setExecutables();
 
 		// nothing to notify and update log
-		if (empty(self::$modified_all + self::$added_all)) return;
+		if (empty(self::$modified_all + self::$added_all + self::$deleted_files))
+		{
+			static::saveCurrentFiles();
+			static::deleteLegacyTransient();
+			return;
+		}
 
 		// record result
-		update_option('furui_latest_diff_found', true);
+		Option::update('furui_latest_diff_found', true);
 
 		// update log
 		FileAuditDb::update();
 
 		// send mail to notify
 		FileAuditMail::sendmail();
+
+		// update file snapshot after detecting and recording changes
+		static::saveCurrentFiles();
+		static::deleteLegacyTransient();
 	}
 
 	/**
@@ -115,8 +152,37 @@ class FileAudit
 	 */
 	public static function setCurrentFiles()
 	{
+		static::scanCurrentFiles();
+		static::saveCurrentFiles();
+		static::deleteLegacyTransient();
+	}
+
+	/**
+	 * scan current files
+	 * @return Void
+	 */
+	private static function scanCurrentFiles()
+	{
 		self::$current_files = self::simplify(self::scan(ABSPATH));
-		set_transient('furui_file_list', self::$current_files);
+	}
+
+	/**
+	 * save current files
+	 * @return Bool
+	 */
+	private static function saveCurrentFiles()
+	{
+		$path = self::getSnapshotFilePath();
+		if (empty($path) || ! self::ensureSnapshotDirectory()) return false;
+
+		$json = wp_json_encode(self::$current_files);
+		if ( ! is_string($json)) return false;
+
+		return file_put_contents(
+			$path,
+			self::$snapshot_guard.$json,
+			LOCK_EX
+		) !== false;
 	}
 
 	/**
@@ -166,8 +232,103 @@ class FileAudit
 	 */
 	private static function setPastFiles()
 	{
-		$past_files = get_transient('furui_file_list');
-		self::$past_files = $past_files === false ? array() : $past_files;
+		$past_files = self::loadSnapshot();
+		if ( ! empty($past_files))
+		{
+			self::$past_files = $past_files;
+			return;
+		}
+
+		$legacy_files = get_transient('furui_file_list');
+		self::$past_files = is_array($legacy_files) ? self::normalizeFileList($legacy_files) : array();
+	}
+
+	/**
+	 * load snapshot
+	 * @return Array
+	 */
+	private static function loadSnapshot()
+	{
+		$path = self::getSnapshotFilePath();
+		if (empty($path) || ! is_readable($path)) return array();
+
+		$contents = file_get_contents($path);
+		if ( ! is_string($contents)) return array();
+
+		if (strpos($contents, self::$snapshot_guard) === 0)
+		{
+			$contents = substr($contents, strlen(self::$snapshot_guard));
+		}
+
+		$files = json_decode($contents, true);
+		return is_array($files) ? self::normalizeFileList($files) : array();
+	}
+
+	/**
+	 * delete legacy transient
+	 * @return Void
+	 */
+	private static function deleteLegacyTransient()
+	{
+		delete_transient('furui_file_list');
+	}
+
+	/**
+	 * get snapshot directory path
+	 * @return String|Bool
+	 */
+	private static function getSnapshotDirectoryPath()
+	{
+		if (self::$snapshot_directory_path !== null) return self::$snapshot_directory_path;
+
+		$upload_dir = wp_upload_dir(null, false);
+		if ( ! empty($upload_dir['error']) || empty($upload_dir['basedir'])) return false;
+
+		self::$snapshot_directory_path = trailingslashit($upload_dir['basedir']).self::$snapshot_dir;
+		return self::$snapshot_directory_path;
+	}
+
+	/**
+	 * get snapshot file path
+	 * @return String|Bool
+	 */
+	private static function getSnapshotFilePath()
+	{
+		$dir = self::getSnapshotDirectoryPath();
+		if (empty($dir)) return false;
+
+		return trailingslashit($dir).self::$snapshot_file;
+	}
+
+	/**
+	 * ensure snapshot directory
+	 * @return Bool
+	 */
+	private static function ensureSnapshotDirectory()
+	{
+		$dir = self::getSnapshotDirectoryPath();
+		if (empty($dir)) return false;
+
+		if ( ! wp_mkdir_p($dir)) return false;
+
+		$index_path = trailingslashit($dir).'index.php';
+		if ( ! file_exists($index_path))
+		{
+			file_put_contents($index_path, "<?php\n// Silence is golden.\n", LOCK_EX);
+		}
+
+		$htaccess_path = trailingslashit($dir).'.htaccess';
+		if ( ! file_exists($htaccess_path))
+		{
+			file_put_contents(
+				$htaccess_path,
+				"<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n".
+				"<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n",
+				LOCK_EX
+			);
+		}
+
+		return true;
 	}
 
 	/**
@@ -185,17 +346,183 @@ class FileAudit
 			{
 				continue;
 			}
+			else if (is_link($dir.$file))
+			{
+				if (self::isSnapshotPath($dir.$file)) continue;
+				$list[$dir.$file] = self::getFileMeta($dir.$file);
+			}
 			else if (is_file($dir.$file))
 			{
-				$list[$dir.$file] = filemtime($dir.$file);
+				if (self::isSnapshotPath($dir.$file)) continue;
+				$list[$dir.$file] = self::getFileMeta($dir.$file);
 			}
 			else if(is_dir($dir.$file))
 			{
-				$list[$dir.$file.DIRECTORY_SEPARATOR] = filemtime($dir.$file);
+				if (self::isSnapshotPath($dir.$file.DIRECTORY_SEPARATOR)) continue;
+				$list[$dir.$file.DIRECTORY_SEPARATOR] = self::getFileMeta($dir.$file);
 				$list = array_merge($list, self::scan($dir.$file.DIRECTORY_SEPARATOR));
 			}
 		}
 		return $list;
+	}
+
+	/**
+	 * get file meta
+	 * @param String $path
+	 * @return Array
+	 */
+	private static function getFileMeta($path)
+	{
+		$mtime = filemtime($path);
+		$size = is_file($path) ? filesize($path) : null;
+
+		$meta = array(
+			'type'  => is_dir($path) ? 'dir' : 'file',
+			'mtime' => $mtime === false ? 0 : $mtime,
+			'size'  => $size === false ? null : $size,
+		);
+
+		if (is_link($path))
+		{
+			$meta['type'] = 'link';
+			$meta['target'] = readlink($path);
+		}
+
+		if (self::shouldHashFile($path))
+		{
+			$hash = hash_file('sha256', $path);
+			if (is_string($hash)) $meta['hash'] = $hash;
+		}
+
+		return $meta;
+	}
+
+	/**
+	 * normalize file list
+	 * @param Array $files
+	 * @return Array
+	 */
+	private static function normalizeFileList($files)
+	{
+		$normalized = array();
+		foreach ($files as $path => $meta)
+		{
+			$normalized[$path] = self::normalizeFileMeta($path, $meta);
+		}
+
+		return $normalized;
+	}
+
+	/**
+	 * normalize file meta
+	 * @param String $path
+	 * @param Mixed $meta
+	 * @return Array
+	 */
+	private static function normalizeFileMeta($path, $meta)
+	{
+		if (is_array($meta))
+		{
+			$normalized = $meta;
+			$normalized['type'] = isset($normalized['type']) ? $normalized['type'] : (is_dir($path) ? 'dir' : 'file');
+			$normalized['mtime'] = isset($normalized['mtime']) ? intval($normalized['mtime']) : 0;
+			$normalized['size'] = array_key_exists('size', $normalized) ? $normalized['size'] : null;
+			return $normalized;
+		}
+
+		return array(
+			'type'  => is_dir($path) ? 'dir' : 'file',
+			'mtime' => intval($meta),
+			'size'  => null,
+		);
+	}
+
+	/**
+	 * should hash file
+	 * @param String $path
+	 * @return Bool
+	 */
+	private static function shouldHashFile($path)
+	{
+		if ( ! is_file($path) || ! is_readable($path)) return false;
+
+		$filename = basename($path);
+		if ($filename == '.htaccess') return true;
+
+		$ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+		return in_array($ext, self::$hash_extensions);
+	}
+
+	/**
+	 * get meta mtime
+	 * @param Mixed $meta
+	 * @return Integer
+	 */
+	private static function getMetaMtime($meta)
+	{
+		if (is_array($meta) && isset($meta['mtime'])) return intval($meta['mtime']);
+		return intval($meta);
+	}
+
+	/**
+	 * check changed meta
+	 * @param Mixed $past_meta
+	 * @param Mixed $current_meta
+	 * @return Bool
+	 */
+	private static function isChangedMeta($past_meta, $current_meta)
+	{
+		$past_meta = self::normalizeFileMeta('', $past_meta);
+		$current_meta = self::normalizeFileMeta('', $current_meta);
+
+		if ($past_meta['type'] !== $current_meta['type']) return true;
+		if ($past_meta['mtime'] !== $current_meta['mtime']) return true;
+
+		if (
+			isset($past_meta['target'], $current_meta['target']) &&
+			$past_meta['target'] !== $current_meta['target']
+		) return true;
+
+		if (
+			isset($past_meta['size'], $current_meta['size']) &&
+			$past_meta['size'] !== $current_meta['size']
+		) return true;
+
+		if (
+			isset($past_meta['hash'], $current_meta['hash']) &&
+			$past_meta['hash'] !== $current_meta['hash']
+		) return true;
+
+		return false;
+	}
+
+	/**
+	 * convert file list values to mtimes
+	 * @param Array $files
+	 * @return Array
+	 */
+	private static function fileListToMtimes($files)
+	{
+		foreach ($files as $path => $meta)
+		{
+			$files[$path] = self::getMetaMtime($meta);
+		}
+
+		return $files;
+	}
+
+	/**
+	 * check snapshot path
+	 * @param String $path
+	 * @return Bool
+	 */
+	private static function isSnapshotPath($path)
+	{
+		$dir = self::getSnapshotDirectoryPath();
+		if (empty($dir)) return false;
+
+		$dir = trailingslashit($dir);
+		return strpos($path, $dir) === 0;
 	}
 
 	/**
@@ -311,7 +638,7 @@ class FileAudit
 	private static function setModified()
 	{
 		// set modified
-		foreach (self::$past_files as $past_file_path => $past_file_mtime)
+		foreach (self::$past_files as $past_file_path => $past_file_meta)
 		{
 			// ignore deleted files
 			if ( ! array_key_exists($past_file_path, self::$current_files)) continue;
@@ -320,9 +647,9 @@ class FileAudit
 			// Folder updates are not checked because they are affected by updates to content such as images.
 			if (is_dir($past_file_path)) continue;
 
-			// there are no changes at modified time
-			$current_file_mtime = self::$current_files[$past_file_path];
-			if ($current_file_mtime == $past_file_mtime) continue;
+			$current_file_meta = self::$current_files[$past_file_path];
+			if ( ! self::isChangedMeta($past_file_meta, $current_file_meta)) continue;
+			$current_file_mtime = self::getMetaMtime($current_file_meta);
 
 			// set modified_all
 			self::$modified_all[$past_file_path] = $current_file_mtime;
@@ -376,7 +703,7 @@ class FileAudit
 		);
 
 		// set
-		self::$increased_in_doc_root = array_diff_key($current_doc_root, $past_doc_root);
+		self::$increased_in_doc_root = self::fileListToMtimes(array_diff_key($current_doc_root, $past_doc_root));
 	}
 
 	/**
@@ -386,10 +713,12 @@ class FileAudit
 	private static function setAdded()
 	{
 		self::$added_all = array_diff_key(self::$current_files, self::$past_files);
-		// $deleted = array_diff_key($past_files, $current_files);
 
-		foreach (self::$added_all as $file_path => $file_mtime)
+		foreach (self::$added_all as $file_path => $file_meta)
 		{
+			$file_mtime = self::getMetaMtime($file_meta);
+			self::$added_all[$file_path] = $file_mtime;
+
 			// set modified_same or modified_different
 			$is_same = self::isSameDatetime($file_path, $file_mtime);
 
@@ -403,6 +732,17 @@ class FileAudit
 				self::$added_different[$file_path] = $file_mtime;
 			}
 		}
+	}
+
+	/**
+	 * set Deleted files
+	 * @return Void
+	 */
+	private static function setDeleted()
+	{
+		self::$deleted_files = self::fileListToMtimes(
+			array_diff_key(self::$past_files, self::$current_files)
+		);
 	}
 
 	/**

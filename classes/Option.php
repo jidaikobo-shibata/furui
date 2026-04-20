@@ -19,6 +19,7 @@ class Option
 			'level2-2' => 'Increase of files/folders in document root',
 			'level2-3' => 'Adding the executable file at a different time when WordPress added the file',
 			'level2-4' => 'Executable file changes made at different times when WordPress updated the file',
+			'level2-5' => 'Deletion of files/folders',
 		),
 		'possibility_ordinary_behavior' => array(
 			'level1-1' => 'Addition of the executable file at the same time WordPress added the file',
@@ -43,6 +44,45 @@ class Option
 		'furui_check_frequency'          => 'Check frequency',
 	);
 	private static $recurrence = array('daily', 'twicedaily', 'hourly');
+	private static $autoload_fixed_option = 'furui_options_autoload_fixed';
+
+	/**
+	 * update option without autoload
+	 *
+	 * @param String $name
+	 * @param Mixed $value
+	 * @return Bool
+	 */
+	public static function update($name, $value)
+	{
+		if (get_option($name, null) === null)
+		{
+			return add_option($name, $value, '', 'no');
+		}
+
+		return update_option($name, $value, false);
+	}
+
+	/**
+	 * fix autoload for Furui options
+	 * @return Void
+	 */
+	public static function fixAutoload()
+	{
+		global $wpdb;
+
+		if (get_option(self::$autoload_fixed_option)) return;
+
+		$wpdb->query(
+			$wpdb->prepare(
+				'UPDATE '.$wpdb->options.' SET autoload = %s WHERE option_name LIKE %s',
+				'no',
+				$wpdb->esc_like('furui_').'%'
+			)
+		);
+
+		add_option(self::$autoload_fixed_option, '1', '', 'no');
+	}
 
 	/**
 	 * auth
@@ -51,7 +91,7 @@ class Option
 	 */
 	private static function auth()
 	{
-		if ( ! current_user_can('edit_others_posts')) exit();
+		if ( ! current_user_can('manage_options')) exit();
 		if (filter_input(INPUT_SERVER, 'REQUEST_METHOD') == 'POST')
 		{
 			if ( ! wp_verify_nonce(filter_input(INPUT_POST, 'furui_nonce'), 'furui_option'))
@@ -95,7 +135,7 @@ class Option
 				if ($val = filter_input(INPUT_POST, $opt))
 				{
 					$val = $opt == 'furui_log_retention_period' ? intval($val) : $val;
-					update_option($opt, $val);
+					self::update($opt, $val);
 				}
 			}
 

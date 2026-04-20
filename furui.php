@@ -73,41 +73,47 @@ add_action(
 	function ()
 	{
 		add_menu_page(
-			__('File Audit Log', 'furui'),
-			'Furui',
-			'activate_plugins',
-			'furui',
-			array('\\Furui\\FileAuditLog', 'view'));
+				__('File Audit Log', 'furui'),
+				'Furui',
+				'manage_options',
+				'furui',
+				array('\\Furui\\FileAuditLog', 'view'));
 
 		add_submenu_page(
 			'furui',
 			'Furui'.__('Option', 'furui'),
 			'Furui'.__('Option', 'furui'),
-			'activate_plugins',
+			'manage_options',
 			'furui/option',
 			array('\\Furui\\Option', 'option'));
 	});
+
+add_action('plugins_loaded', array('\\Furui\\Option', 'fixAutoload'));
 
 // === plugin activate hook ===
 register_activation_hook(
 	__FILE__,
 	function ()
 	{
-		wp_schedule_event(time(), 'hourly', 'furui_cron_hook');
+			wp_schedule_event(time(), 'hourly', 'furui_cron_hook');
 
-		// create first list
-		require_once 'classes/FileAudit.php';
-		\Furui\FileAudit::setCurrentFiles();
+			// create log tables
+			require_once 'classes/FileAuditDb.php';
+			\Furui\FileAuditDb::createTables();
+
+			// create first list
+			require_once 'classes/FileAudit.php';
+			\Furui\FileAudit::setCurrentFiles();
 
 		// default option
-		update_option('furui_log_retention_period', 90);
-		update_option('furui_check_frequency', 'hourly');
-		update_option('furui_notify_condition', 'confirmation_required_behavior');
+			\Furui\Option::update('furui_log_retention_period', 90);
+			\Furui\Option::update('furui_check_frequency', 'hourly');
+			\Furui\Option::update('furui_notify_condition', 'confirmation_required_behavior');
 
 		// installed time
 		$install_datetime = date('Y-m-d H:i:s', time() + (3600 * get_option('gmt_offset')));
 		$install_datetimes['furui'] = $install_datetime;
-		update_option('furui_plugin_install_datetime', $install_datetimes);
+			\Furui\Option::update('furui_plugin_install_datetime', $install_datetimes);
 	});
 add_action('furui_cron_hook', array('\\Furui\\FileAudit', 'check'));
 
@@ -153,7 +159,7 @@ add_action(
 		$install_datetimes = get_option($opt_name);
 		$install_datetimes = is_array($install_datetimes) ? $install_datetimes : array();
 		$install_datetimes[$query_vars['request']['slug']] = $install_datetime;
-		update_option($opt_name, $install_datetimes);
+		\Furui\Option::update($opt_name, $install_datetimes);
 	},
 	10,
 	5
@@ -219,7 +225,7 @@ add_action(
 				}
 			}
 
-			update_option($opt_name, $update_datetimes);
+			\Furui\Option::update($opt_name, $update_datetimes);
 		}
 	},
 	10,

@@ -122,6 +122,9 @@ msgstr "WordPressによるファイルの追加と違う時に行われた実行
 msgid "Executable file changes made at different times when WordPress updated the file"
 msgstr "WordPressによるファイルの更新と違う時に行われた実行可能ファイルの変更"
 
+msgid "Deletion of files/folders"
+msgstr "ファイル/フォルダの削除"
+
 msgid "Addition of the executable file at the same time WordPress added the file"
 msgstr "WordPressによるファイルの追加と同時に行われた実行可能ファイルの追加"
 

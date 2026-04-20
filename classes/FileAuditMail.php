@@ -36,7 +36,8 @@ class FileAuditMail
 			FileAudit::$modified_important_files_in_doc_root +
 			FileAudit::$increased_in_doc_root +
 			FileAudit::$added_different_executables +
-			FileAudit::$modified_different_executables
+			FileAudit::$modified_different_executables +
+			FileAudit::$deleted_files
 			)) {
 			$risk+= 2;
 		}
@@ -67,6 +68,7 @@ class FileAuditMail
 			'level2-2' => FileAudit::$increased_in_doc_root,
 			'level2-3' => FileAudit::$added_different_executables,
 			'level2-4' => FileAudit::$modified_different_executables,
+			'level2-5' => FileAudit::$deleted_files,
 			'level1-1' => FileAudit::$added_same_executables,
 			'level1-2' => FileAudit::$modified_same_executables,
 			'level1-3' => FileAudit::$added_modified_maybe_non_executables,
