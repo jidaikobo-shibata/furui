@@ -1,0 +1,251 @@
+@charset "utf-8";
+:root {
+	--furui_color_txt: #111;
+	--furui_color_border: #bbb;
+	--furui_color_bg: #eee;
+	--furui_color_bg_light: #f8f8f8;
+	--furui_color_warning_rgb: 226,24,24;
+	--furui_color_warning: rgb(var(--furui_color_warning_rgb));
+	--furui_color_warning_bg: rgba(var(--furui_color_warning_rgb),.15);
+}
+.js .hide-if-js {
+	display: none;
+}
+.furui_dn {
+	display: none !important;
+}
+
+/* === .furui_tbl === */
+.furui_tbl
+{
+	margin: 5px 0 10px;
+	box-sizing: border-box;
+	width: 100%;
+	border-collapse: collapse;
+	border-spacing: 0;
+	border-top: 1px var(--furui_color_border) solid;
+	border-left: 1px var(--furui_color_border) solid;
+}
+
+.furui_tbl th,
+.furui_tbl td
+{
+	text-align: left;
+	padding: 5px;
+	border-bottom: 1px var(--furui_color_border) solid;
+	border-right: 1px var(--furui_color_border) solid;
+}
+
+.furui_tbl th
+{
+	text-align: left;
+/*	background-color: var(--furui_color_bg_light); */
+/*	white-space: nowrap;*/
+	font-weight: bold;
+	color: var(--furui_color_txt);
+}
+
+.furui_tbl thead th,
+.furui_tbl tfoot th,
+.furui_tbl tfoot td
+{
+	background-color: var(furui_color_bg);
+	color: var(--furui_color_txt);
+}
+
+.furui_tbl th > *:first-child,
+.furui_tbl td > *:first-child
+{
+	margin-top: 0;
+}
+
+.furui_tbl th > *:last-child,
+.furui_tbl td > *:last-child
+{
+	margin-bottom: 0;
+}
+.furui_tc_time {
+	white-space: nowrap;
+	width: 1px;
+}
+
+/* === log === */
+.furui_page_furui-file_audit_log #wpbody-content {
+	padding-bottom: 0;
+}
+#furui_log_wrapper {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	grid-template-rows: auto 1fr;
+	height: calc( 100vh - var(--wp-admin--admin-bar--height) ) ;
+	overflow-y: hidden;
+	padding-right: 20px;
+}
+#furui_log_wrapper #furui_heading {
+	grid-column: 1/3;
+	grid-row: 1/2;
+}
+#furui_log_wrapper > :not(#furui_heading) {
+	margin: 0;
+	margin-bottom: 10px;
+	max-height: 100%;
+	overflow-y: scroll;
+	border: 1px solid var(--furui_color_border);
+	postition: relative;
+	z-index: 0;
+}
+#furui_log_wrapper > :not(#furui_heading):last-child {
+	border-left: 0;
+}
+#furui_log_wrapper ul {
+	list-style: initial;
+}
+#furui_log_wrapper ul.disc {
+	list-style: disc;
+	padding-left: 20px;
+	margin-left: 0;
+}
+
+#furui_datelist {
+/*	padding-right: 10px;*/
+/*	border-right: 2px solid var(--furui_color_border);*/
+}
+#furui_datelist > li {
+	margin: 0;
+}
+#furui_datelist summary,
+#furui_datelist a {
+	display: block;
+	padding: 5px;
+}
+#furui_datelist summary {
+	position: sticky;
+	z-index: 1;
+	top: 0;
+	font-weight: bold;
+	white-space: nowrap;
+	cursor: pointer;
+  list-style: none;
+	display: flex;
+	align-items: center;
+	white-space: nowrap;
+	column-gap: .1em;
+	font-size: 1em;
+}
+#furui_datelist summary::-webkit-details-marker {
+  display:none;
+}
+#furui_datelist summary::before {
+	content: '+';
+	font-weight: normal;
+	display: inline-block;
+	width: 1em;
+}
+#furui_datelist details[open] summary::before {
+	content: '-';
+}
+#furui_datelist > li,
+#furui_datelist summary {
+	background-color: var(--furui_color_bg);
+}
+#furui_datelist > li:nth-child(even),
+#furui_datelist > li:nth-child(even) summary {
+	background-color: var(--furui_color_bg_light);
+}
+#furui_datelist .furui_timelist {
+}
+#furui_datelist .furui_timelist_each {
+	margin: 0;
+}
+#furui_datelist a {
+	display: flex;
+	align-items: center;
+	white-space: nowrap;
+	padding-left: 1.6em;
+	position: relative;
+	color: var(--furui_color_txt);
+	text-decoration: none;
+	font-family: monospace;
+}
+#furui_datelist a:hover {
+	text-decoration: underline;
+}
+#furui_datelist a[aria-current] {
+	color: var( --furui_color_current );
+	background-color: var( --furui_color_currentbg );
+}
+#furui_datelist a .furui_time {
+}
+#furui_datelist .furui_icon::before {
+	font-size: 1.4em;
+	width: auto;
+	height: auto;
+	position: absolute;
+	left: .1em;
+	top: 50%;
+	transform: translateY(-50%);
+	margin: auto;
+}
+#furui_loglist {
+	padding: 0 10px 10px;
+}
+.js #furui_loglist {
+	margin: 0;
+}
+.js #furui_loglist li {
+	padding: 5px 0;
+}
+#furui_log_wrapper .furui_each_log_heading {
+	margin: 0;
+	font-size: 2em;
+}
+.furui_log_header,
+.furui_log_footer {
+	display: flex;
+	align-items: center;
+	column-gap: 2em;
+}
+#furui_log_wrapper .furui_log_util {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	column-gap: 2em;
+	row-gap: 20px;
+	margin-left: auto;
+}
+#furui_log_wrapper .furui_risk_heading {
+	font-size: 1.4em;
+	margin-top: 2.5em;
+	margin-bottom: .8em;
+}
+.furui_loglist_each {
+	outline: none;
+}
+.furui_loglist_each .furui_tbl th {
+	white-space: nowrap;
+	width: 1px;
+}
+.furui_section_risk:empty {
+	display: none;
+}
+.furui_section_risk[class*=furui_risk_level2] {
+}
+.furui_section_risk[class*=furui_risk_level2] .furui_risk_heading::before {
+	color: var(--furui_color_warning);
+	vertical-align: text-top;
+	margin-top: -0.15em;
+	margin-right: 0.1em;
+	font-size: 1.6em;
+	width: 1em;
+}
+.furui_section_risk[class*=furui_risk_level2] table {
+	background-color: var(--furui_color_warning_bg);
+	font-weight: bold;
+}
+
+
+.furui_section_risk:not([class*=furui_risk_level2]) .furui_risk_heading {
+}
+.furui_section_risk:not([class*=furui_risk_level2]) .furui_risk_heading::before {
+	display: none;
+}

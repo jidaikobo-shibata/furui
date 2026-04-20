@@ -1,0 +1,144 @@
+# furui
+msgid ""
+msgstr ""
+"Project-Id-Version: furui\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# msgfmt -o ./furui-ja.mo ./furui-ja.po
+
+msgid "Change detection of files in the WordPress directory."
+msgstr "WordPressディレクトリ内のファイルの変更検知をします。"
+
+msgid "Jidaikobo Inc."
+msgstr "時代工房"
+
+msgid "Option"
+msgstr "設定"
+
+msgid "File Audit Log"
+msgstr "ファイル変更履歴"
+
+msgid "updated"
+msgstr "更新しました"
+
+msgid "This plugin periodically scans the WordPress installation directory. Monitor file increasing and changes, and notify administrators by email if necessary."
+msgstr "このプラグインは定期的にWordPressの設置ディレクトリを走査します。ファイルの増加や変更を監視し、必要に応じて、管理者にメールで通知を行います。"
+
+msgid "It does not keep track of changes in files. It checks for modified date and file increasing."
+msgstr "ファイルの変更の内容の把握は行いません。検査するのは更新日時とファイルの増加です。"
+
+msgid "You can set the level of notification."
+msgstr "通知のレベルを設定できます。"
+
+msgid "With 'Ignore path that specified strings included', you can exclude file paths that contain the specified string from targets. Please note that it will be judged by partial match, so if you specify a character such as 'wp', it will almost not be detected."
+msgstr "「指定文字列を含んだパスを無視する」で、指定した文字列を含んだファイルパスを、対象から除外できます。部分一致で判定するので、たとえば「wp」といった文字を指定すると、ほとんど検知しなくなるのでご注意ください。"
+
+msgid "'Check frequency' can be set to 'daily', 'twicedaily', or 'hourly'. The default is 'hourly'."
+msgstr "「走査の頻度」は、「毎日」「1日に2回」「1時間おき」と頻度を設定できます。デフォルトは「1時間おき」です。"
+
+msgid "Log retention period (unit: days)"
+msgstr "ログの保存期間（単位: 日）"
+
+msgid "Notification Email (empty: admin email)"
+msgstr "通知用メールアドレス（空欄時: 管理者用メールアドレス）"
+
+msgid "Exclude"
+msgstr "除外"
+
+msgid "Ignore path that specified strings included"
+msgstr "指定文字列を含んだパスを無視する"
+
+msgid "Input string each line."
+msgstr "各行に文字列を入力します"
+
+msgid "Check frequency"
+msgstr "走査の頻度"
+
+msgid "Latest check time: %s"
+msgstr "最後に走査した時刻: %s"
+
+msgid "Not recorded"
+msgstr "記録なし"
+
+msgid "diff found"
+msgstr "ファイルの変更を検知"
+
+msgid "diff not found"
+msgstr "ファイルの変更を検知しませんでした"
+
+msgid "Next planned check time: %s"
+msgstr "次回の走査予定時刻: %s"
+
+msgid "hourly"
+msgstr "1時間おき"
+
+msgid "twicedaily"
+msgstr "1日に2回"
+
+msgid "daily"
+msgstr "毎日"
+
+msgid "File list update was detected"
+msgstr "ファイルの変更検知"
+
+msgid "Following changes were detected."
+msgstr "以下の変更を検知しました。"
+
+msgid "It has the following settings:"
+msgstr "以下の設定になっています。"
+
+msgid "You can change this setting on the following page."
+msgstr "この設定は以下のページで変更できます。"
+
+msgid "[CAUTION]"
+msgstr "【要確認】"
+
+msgid "Notify '%s' and above"
+msgstr "「%s」以上を通知"
+
+msgid "Notify Condition"
+msgstr "通知設定"
+
+msgid "Confirmation required behavior"
+msgstr "確認すべき振る舞い"
+
+msgid "Possibility ordinary behavior"
+msgstr "通常の振る舞いの可能性"
+
+msgid "Not Notify"
+msgstr "通知しない"
+
+msgid "Modifying important files in document root"
+msgstr "ドキュメントルートにあるindex.php、wp-config.phpと.htaccessの変更"
+
+msgid "Increase of files/folders in document root"
+msgstr "ドキュメントルートのファイル/フォルダの増加"
+
+msgid "Adding the executable file at a different time when WordPress added the file"
+msgstr "WordPressによるファイルの追加と違う時に行われた実行可能ファイルの追加"
+
+msgid "Executable file changes made at different times when WordPress updated the file"
+msgstr "WordPressによるファイルの更新と違う時に行われた実行可能ファイルの変更"
+
+msgid "Addition of the executable file at the same time WordPress added the file"
+msgstr "WordPressによるファイルの追加と同時に行われた実行可能ファイルの追加"
+
+msgid "Executable file changes made at the same time when WordPress updates the file"
+msgstr "WordPressによるファイルの更新と同時に行われた実行可能ファイルの変更"
+
+msgid "Increasing and changing non-executable files such as images or so"
+msgstr "画像等の実行可能でないファイルの増加と変更"
+
+msgid "Install datetime of plugins"
+msgstr "プラグインのインストール日時"
+
+msgid "Last update datetime of plugins"
+msgstr "プラグインの最終更新日時"
+
+msgid "Last update datetime of themes"
+msgstr "テーマの最終更新日時"
+
+msgid "Last update datetime of WordPress"
+msgstr "WordPressの最終更新日時"
