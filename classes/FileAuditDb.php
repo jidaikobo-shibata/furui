@@ -16,9 +16,9 @@ class FileAuditDb
 	private static $prefix = 'furui_log_date_';
 	private static $events_table = 'furui_events';
 	private static $event_items_table = 'furui_event_items';
-	private static $db_version = '1';
+	private static $db_version = '2';
 	private static $tables_checked = false;
-	private static $legacy_logs_deleted_option = 'furui_legacy_option_logs_deleted';
+	private static $legacy_logs_migrated_option = 'furui_legacy_option_logs_migrated';
 
 	/**
 	 * create tables
@@ -37,6 +37,7 @@ class FileAuditDb
 		$sql = "CREATE TABLE {$events_table} (
 			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
 			checked_at datetime NOT NULL,
+			legacy_checked_at datetime NULL DEFAULT NULL,
 			risk tinyint(3) unsigned NOT NULL DEFAULT 0,
 			core_upgrade_datetime text NULL,
 			plugin_install_datetime longtext NULL,
@@ -45,8 +46,9 @@ class FileAuditDb
 			created_at datetime NOT NULL,
 			PRIMARY KEY  (id),
 			KEY checked_at (checked_at),
+			UNIQUE KEY legacy_checked_at (legacy_checked_at),
 			KEY risk (risk)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		dbDelta($sql);
 
@@ -62,13 +64,15 @@ class FileAuditDb
 			KEY event_id (event_id),
 			KEY level (level),
 			KEY change_type (change_type)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		dbDelta($sql);
 
-		Option::update('furui_db_version', self::$db_version);
-		self::deleteLegacyOptionLogs();
-		self::$tables_checked = true;
+		$index = $wpdb->get_row("SHOW INDEX FROM {$events_table} WHERE Key_name = 'legacy_checked_at'");
+		self::$tables_checked = $index && (int) $index->Non_unique === 0 && self::tablesExist();
+		if (self::$tables_checked) {
+			Option::update('furui_db_version', self::$db_version);
+		}
 	}
 
 	/**
@@ -91,77 +95,84 @@ class FileAuditDb
 	}
 
 	/**
-	 * update
-	 * @return Void
+	 * Record the latest audit event.
+	 * @return Bool
 	 */
 	public static function update()
 	{
-		global $wpdb;
-
 		self::maybeCreateTables();
+		if (! self::$tables_checked) {
+			return false;
+		}
 
-		// clean up
 		self::deleteOldLogs();
 
-		// add record
-		$vals = array(
-			// files
-			'level2-1' => FileAudit::$modified_important_files_in_doc_root,
-			'level2-2' => FileAudit::$increased_in_doc_root,
-			'level2-3' => FileAudit::$added_different_executables,
-			'level2-4' => FileAudit::$modified_different_executables,
-			'level2-5' => FileAudit::$deleted_files,
-			'level1-1' => FileAudit::$added_same_executables,
-			'level1-2' => FileAudit::$modified_same_executables,
-			'level1-3' => FileAudit::$added_modified_maybe_non_executables,
-			// update datetime
+		$vals = FileAudit::getFileChanges() + array(
 			'core_upgrade_datetime'   => FileAudit::$core_upgrade_datetime,
 			'plugin_install_datetime' => FileAudit::$plugin_install_datetime,
 			'plugin_upgrade_datetime' => FileAudit::$plugin_upgrade_datetime,
 			'theme_upgrade_datetime'  => FileAudit::$theme_upgrade_datetime,
 		);
 
-		$risk = self::getRisk($vals);
-		$checked_at = current_time('mysql');
-		$created_at = current_time('mysql');
+		return self::insertEvent($vals, current_time('mysql'));
+	}
 
-		$wpdb->insert(
-			self::getEventsTableName(),
-			array(
-				'checked_at' => $checked_at,
-				'risk' => $risk,
-				'core_upgrade_datetime' => maybe_serialize($vals['core_upgrade_datetime']),
-				'plugin_install_datetime' => maybe_serialize($vals['plugin_install_datetime']),
-				'plugin_upgrade_datetime' => maybe_serialize($vals['plugin_upgrade_datetime']),
-				'theme_upgrade_datetime' => maybe_serialize($vals['theme_upgrade_datetime']),
-				'created_at' => $created_at,
-			),
-			array('%s', '%d', '%s', '%s', '%s', '%s', '%s')
+	private static function insertEvent(array $vals, string $checkedAt, bool $legacy = false): bool
+	{
+		global $wpdb;
+
+		$eventsTable = self::getEventsTableName();
+		$itemsTable = self::getEventItemsTableName();
+		if ($legacy && $wpdb->get_var($wpdb->prepare(
+			"SELECT id FROM {$eventsTable} WHERE legacy_checked_at = %s",
+			$checkedAt
+		))) {
+			return true;
+		}
+		if (false === $wpdb->query('START TRANSACTION')) {
+			return false;
+		}
+
+		$createdAt = current_time('mysql');
+		$event = array(
+			'checked_at' => $checkedAt,
+			'legacy_checked_at' => $legacy ? $checkedAt : null,
+			'risk' => max(array_merge(array(0), FileAudit::getRiskLevels($vals))),
+			'created_at' => $createdAt,
 		);
+		foreach (array('core_upgrade_datetime', 'plugin_install_datetime', 'plugin_upgrade_datetime', 'theme_upgrade_datetime') as $key) {
+			$event[$key] = maybe_serialize($vals[$key] ?? '');
+		}
 
-		$event_id = intval($wpdb->insert_id);
-		if ($event_id <= 0) return;
+		if (false === $wpdb->insert($eventsTable, $event)) {
+			$wpdb->query('ROLLBACK');
+			return $legacy && (bool) $wpdb->get_var($wpdb->prepare(
+				"SELECT id FROM {$eventsTable} WHERE legacy_checked_at = %s",
+				$checkedAt
+			));
+		}
 
-		foreach ($vals as $level => $paths)
-		{
-			if (strpos($level, 'level') !== 0 || empty($paths) || ! is_array($paths)) continue;
-
-			foreach ($paths as $path => $mtime)
-			{
-				$wpdb->insert(
-					self::getEventItemsTableName(),
-					array(
-						'event_id' => $event_id,
-						'level' => $level,
-						'change_type' => self::getChangeType($level),
-						'path' => $path,
-						'detected_mtime' => intval($mtime),
-						'created_at' => $created_at,
-					),
-					array('%d', '%s', '%s', '%s', '%d', '%s')
-				);
+		$eventId = $wpdb->insert_id;
+		foreach ($vals as $level => $paths) {
+			if ((! in_array($level, FileAudit::INFORMATIONAL_CATEGORIES, true) && ! preg_match('/^level[12]-[1-5]$/D', (string) $level)) || ! is_array($paths)) {
+				continue;
+			}
+			foreach ($paths as $path => $mtime) {
+				if (false === $wpdb->insert($itemsTable, array(
+					'event_id' => $eventId,
+					'level' => $level,
+					'change_type' => self::getChangeType($level),
+					'path' => $path,
+					'detected_mtime' => (int) $mtime,
+					'created_at' => $createdAt,
+				))) {
+					$wpdb->query('ROLLBACK');
+					return false;
+				}
 			}
 		}
+
+		return false !== $wpdb->query('COMMIT');
 	}
 
 	/**
@@ -170,11 +181,21 @@ class FileAuditDb
 	 */
 	public static function getAll()
 	{
-		global $wpdb;
-
 		self::maybeCreateTables();
+		$migrated = self::$tables_checked && self::migrateLegacyOptionLogs();
+		$logs = self::$tables_checked ? self::getAllFromTables() : array();
+		if ($migrated) {
+			return $logs;
+		}
 
-		return self::getAllFromTables();
+		foreach (self::legacyLogNames() ?? array() as $name) {
+			$date = substr($name, strlen(self::$prefix));
+			$legacy = get_option($name);
+			if (is_array($legacy)) {
+				$logs[$date] = array_replace($legacy, $logs[$date] ?? array());
+			}
+		}
+		return $logs;
 	}
 
 	/**
@@ -185,8 +206,14 @@ class FileAuditDb
 	{
 		global $wpdb;
 
-		$furui_log_retention_period = get_option('furui_log_retention_period', 90);
-		$retention_period = wp_date('U') - ($furui_log_retention_period * 86400);
+		self::maybeCreateTables();
+		if (! self::$tables_checked || ! self::migrateLegacyOptionLogs()) {
+			return;
+		}
+
+		$days = Option::retentionDays(get_option('furui_log_retention_period', 90));
+		if ($days === null) return;
+		$retention_period = wp_date('U') - ($days * 86400);
 
 		$event_ids = $wpdb->get_col(
 			$wpdb->prepare(
@@ -204,29 +231,50 @@ class FileAuditDb
 
 	}
 
-	/**
-	 * delete legacy option logs
-	 * @return Void
-	 */
-	private static function deleteLegacyOptionLogs()
+	private static function legacyLogNames(): ?array
 	{
 		global $wpdb;
 
-		if (get_option(self::$legacy_logs_deleted_option)) return;
+		$names = $wpdb->get_col($wpdb->prepare(
+			"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_name",
+			$wpdb->esc_like(self::$prefix).'%'
+		));
+		if ($wpdb->last_error !== '') {
+			return null;
+		}
+		return array_filter($names, static function ($name) {
+			return (bool) preg_match('/^\d{4}-\d{2}-\d{2}$/D', substr($name, strlen(self::$prefix)));
+		});
+	}
 
-		$option_names = $wpdb->get_col(
-			$wpdb->prepare(
-				'SELECT option_name FROM '.$wpdb->options.' WHERE option_name LIKE %s',
-				$wpdb->esc_like(self::$prefix).'%'
-			)
-		);
-
-		foreach ($option_names as $option_name)
-		{
-			delete_option($option_name);
+	private static function migrateLegacyOptionLogs(): bool
+	{
+		if (get_option(self::$legacy_logs_migrated_option)) {
+			return true;
 		}
 
-		add_option(self::$legacy_logs_deleted_option, '1', '', 'no');
+		$names = self::legacyLogNames();
+		if ($names === null) {
+			return false;
+		}
+		foreach ($names as $name) {
+			$date = substr($name, strlen(self::$prefix));
+			$records = get_option($name);
+			if (! is_array($records)) {
+				return false;
+			}
+			foreach ($records as $time => $record) {
+				if (! preg_match('/^\d{2}:\d{2}:\d{2}$/D', (string) $time) || ! is_array($record)) {
+					return false;
+				}
+				if (! self::insertEvent($record, $date.' '.$time, true)) {
+					return false;
+				}
+			}
+		}
+
+		Option::update(self::$legacy_logs_migrated_option, '1');
+		return (bool) get_option(self::$legacy_logs_migrated_option);
 	}
 
 	/**
@@ -245,8 +293,8 @@ class FileAuditDb
 		$logs = array();
 		foreach ($events as $event)
 		{
-			$date_string = wp_date('Y-m-d', strtotime($event->checked_at));
-			$time_string = wp_date('H:i:s', strtotime($event->checked_at));
+			$date_string = substr($event->checked_at, 0, 10);
+			$time_string = substr($event->checked_at, 11, 8);
 			$record = array(
 				'level2-1' => array(),
 				'level2-2' => array(),
@@ -283,32 +331,16 @@ class FileAuditDb
 	}
 
 	/**
-	 * get risk
-	 * @param Array $vals
-	 * @return Integer
-	 */
-	private static function getRisk($vals)
-	{
-		foreach ($vals as $level => $paths)
-		{
-			if (strpos($level, 'level2-') === 0 && ! empty($paths)) return 2;
-		}
-
-		foreach ($vals as $level => $paths)
-		{
-			if (strpos($level, 'level1-') === 0 && ! empty($paths)) return 1;
-		}
-
-		return 0;
-	}
-
-	/**
 	 * get change type
 	 * @param String $level
 	 * @return String
 	 */
 	private static function getChangeType($level)
 	{
+		if ($level === FileAudit::VERIFIED_UPDATE) return 'verified_plugin_update';
+		if ($level === FileAudit::VERIFIED_MEDIA) return 'verified_media_upload';
+		if ($level === FileAudit::VERIFIED_TRANSLATION) return 'verified_translation_update';
+		if ($level === FileAudit::BACKUP_CLEANUP) return 'temporary_backup_cleanup';
 		if ($level == 'level2-5') return 'deleted';
 		if (in_array($level, array('level2-3', 'level1-1'))) return 'added';
 		if ($level == 'level2-2') return 'added_in_doc_root';

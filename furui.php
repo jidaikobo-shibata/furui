@@ -7,7 +7,7 @@ Description: Change detection of files in the WordPress directory.
 Author: Jidaikobo Inc.
 Text Domain: furui
 Domain Path: /languages/
-Version: 1.0.0
+Version: 1.1.4
 Author URI: https://www.jidaikobo.com/
 Description:
 License: GPL2
@@ -47,6 +47,21 @@ require_once 'classes/FileAuditDb.php';
 require_once 'classes/FileAuditLog.php';
 require_once 'classes/FileAuditMail.php';
 require_once 'classes/Option.php';
+require_once 'classes/PluginUpdateEvidence.php';
+require_once 'classes/MediaUploadEvidence.php';
+require_once 'classes/TranslationUpdateEvidence.php';
+
+add_filter('upgrader_source_selection', array('\\Furui\\PluginUpdateEvidence', 'capture'), PHP_INT_MAX, 4);
+add_filter('upgrader_install_package_result', array('\\Furui\\PluginUpdateEvidence', 'recordResult'), PHP_INT_MAX, 2);
+
+add_filter('wp_handle_upload', array('\\Furui\\MediaUploadEvidence', 'captureUpload'), PHP_INT_MAX);
+add_action('add_attachment', array('\\Furui\\MediaUploadEvidence', 'recordAttachment'));
+add_filter('wp_update_attachment_metadata', array('\\Furui\\MediaUploadEvidence', 'captureMetadata'), PHP_INT_MAX, 2);
+add_action('added_post_meta', array('\\Furui\\MediaUploadEvidence', 'recordMetadata'), 10, 4);
+add_action('updated_post_meta', array('\\Furui\\MediaUploadEvidence', 'recordMetadata'), 10, 4);
+
+add_filter('upgrader_package_options', [\Furui\TranslationUpdateEvidence::class, 'prepare'], PHP_INT_MAX);
+add_filter('upgrader_install_package_result', [\Furui\TranslationUpdateEvidence::class, 'recordResult'], PHP_INT_MAX, 2);
 
 // === force check ===
 //\Furui\FileAudit::check();
@@ -93,28 +108,27 @@ add_action('plugins_loaded', array('\\Furui\\Option', 'fixAutoload'));
 // === plugin activate hook ===
 register_activation_hook(
 	__FILE__,
-	function ()
-	{
-			wp_schedule_event(time(), 'hourly', 'furui_cron_hook');
+	function () {
+		add_option('furui_log_retention_period', 90, '', false);
+		add_option('furui_check_frequency', 'hourly', '', false);
+		add_option('furui_notify_condition', 'confirmation_required_behavior', '', false);
 
-			// create log tables
-			require_once 'classes/FileAuditDb.php';
-			\Furui\FileAuditDb::createTables();
+		if (! wp_next_scheduled('furui_cron_hook')) {
+			$schedule = \Furui\Option::auditSchedule(get_option('furui_check_frequency'));
+			wp_schedule_event(time(), $schedule, 'furui_cron_hook');
+		}
 
-			// create first list
-			require_once 'classes/FileAudit.php';
-			\Furui\FileAudit::setCurrentFiles();
+		\Furui\FileAuditDb::createTables();
+		\Furui\FileAudit::initializeSnapshot();
 
-		// default option
-			\Furui\Option::update('furui_log_retention_period', 90);
-			\Furui\Option::update('furui_check_frequency', 'hourly');
-			\Furui\Option::update('furui_notify_condition', 'confirmation_required_behavior');
-
-		// installed time
-		$install_datetime = date('Y-m-d H:i:s', time() + (3600 * get_option('gmt_offset')));
-		$install_datetimes['furui'] = $install_datetime;
-			\Furui\Option::update('furui_plugin_install_datetime', $install_datetimes);
-	});
+		$installDates = get_option('furui_plugin_install_datetime', array());
+		$installDates = is_array($installDates) ? $installDates : array();
+		if (! isset($installDates['furui'])) {
+			$installDates['furui'] = current_time('mysql');
+			\Furui\Option::update('furui_plugin_install_datetime', $installDates);
+		}
+	}
+);
 add_action('furui_cron_hook', array('\\Furui\\FileAudit', 'check'));
 
 register_deactivation_hook(

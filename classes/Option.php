@@ -71,17 +71,45 @@ class Option
 	{
 		global $wpdb;
 
-		if (get_option(self::$autoload_fixed_option)) return;
+		if (get_option(self::$autoload_fixed_option) === '2') return;
 
-		$wpdb->query(
-			$wpdb->prepare(
-				'UPDATE '.$wpdb->options.' SET autoload = %s WHERE option_name LIKE %s',
-				'no',
-				$wpdb->esc_like('furui_').'%'
-			)
+		$where = $wpdb->prepare(
+			"autoload NOT IN ('no', 'off', 'auto-off') AND (option_name LIKE %s OR option_name = %s)",
+			$wpdb->esc_like('furui_').'%',
+			'_transient_furui_file_list'
 		);
+		$names = $wpdb->get_col("SELECT option_name FROM {$wpdb->options} WHERE {$where}");
+		if ($wpdb->last_error !== '') return;
 
-		add_option(self::$autoload_fixed_option, '1', '', 'no');
+		if ($names && function_exists('wp_set_option_autoload_values')) {
+			wp_set_option_autoload_values(array_fill_keys($names, false));
+		} elseif ($names) {
+			if (false === $wpdb->query("UPDATE {$wpdb->options} SET autoload = 'no' WHERE {$where}")) {
+				return;
+			}
+			wp_cache_delete('alloptions', 'options');
+			foreach ($names as $name) {
+				wp_cache_delete($name, 'options');
+			}
+		}
+
+		$remaining = $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->options} WHERE {$where}");
+		if ($remaining !== null && (int) $remaining === 0) {
+			self::update(self::$autoload_fixed_option, '2');
+		}
+	}
+
+	public static function retentionDays($value): ?int
+	{
+		$days = filter_var($value, FILTER_VALIDATE_INT, array(
+			'options' => array('min_range' => 1, 'max_range' => intdiv(PHP_INT_MAX, 86400)),
+		));
+		return $days === false ? null : $days;
+	}
+
+	public static function auditSchedule($value): string
+	{
+		return in_array($value, self::$recurrence, true) ? $value : 'hourly';
 	}
 
 	/**
@@ -91,14 +119,14 @@ class Option
 	 */
 	private static function auth()
 	{
-		if ( ! current_user_can('manage_options')) exit();
+		if ( ! current_user_can('manage_options')) {
+			wp_die(esc_html__('Forbidden', 'furui'), '', ['response' => 403]);
+		}
 		if (filter_input(INPUT_SERVER, 'REQUEST_METHOD') == 'POST')
 		{
 			if ( ! wp_verify_nonce(filter_input(INPUT_POST, 'furui_nonce'), 'furui_option'))
 			{
-				$e = new \WP_Error();
-				$e->add('403', 'Forbidden', array('title' => 'Nonce check failed'));
-				wp_die($return);
+				wp_die(esc_html__('Forbidden', 'furui'), '', ['response' => 403]);
 			}
 		}
 	}
@@ -116,31 +144,35 @@ class Option
 		$update_message = '';
 		if (filter_input(INPUT_POST, 'is_edit') == 'Y')
 		{
-			// change schedule
-			$old_schedule = get_option('furui_check_frequency', 'hourly');
-			$posted_schedule = filter_input(INPUT_POST, 'furui_check_frequency');
-			if ($old_schedule != $posted_schedule)
-			{
-				wp_clear_scheduled_hook('furui_cron_hook');
-				$posted_schedule = in_array($posted_schedule, static::$recurrence) ? $posted_schedule : 'hourly';
-				wp_schedule_event(time(), $posted_schedule, 'furui_cron_hook');
-			}
-
-			foreach (array_keys(static::$opts) as $opt)
-			{
-				// delete all options
-				delete_option($opt);
-
-				// update options
-				if ($val = filter_input(INPUT_POST, $opt))
-				{
-					$val = $opt == 'furui_log_retention_period' ? intval($val) : $val;
-					self::update($opt, $val);
+			$retentionDays = self::retentionDays(filter_input(INPUT_POST, 'furui_log_retention_period'));
+			if ($retentionDays === null) {
+				$update_message = '<div class="notice notice-error"><p>'.esc_html__(
+					'Enter a positive whole number of days to keep audit logs.', 'furui'
+				).'</p></div>';
+			} else {
+				$oldSchedule = get_option('furui_check_frequency', 'hourly');
+				$schedule = self::auditSchedule(filter_input(INPUT_POST, 'furui_check_frequency'));
+				if ($oldSchedule !== $schedule) {
+					wp_clear_scheduled_hook('furui_cron_hook');
+					wp_schedule_event(time(), $schedule, 'furui_cron_hook');
 				}
-			}
 
-			//message
-			$update_message = '<div class="updated"><p><strong>'.__('updated', 'furui').'</strong></p></div>';
+				foreach (array_keys(self::$opts) as $option) {
+					$value = filter_input(INPUT_POST, $option);
+					if ($option === 'furui_log_retention_period') {
+						$value = $retentionDays;
+					} elseif ($option === 'furui_check_frequency') {
+						$value = $schedule;
+					}
+					if ($value) {
+						self::update($option, $value);
+					} else {
+						delete_option($option);
+					}
+				}
+
+				$update_message = '<div class="updated"><p><strong>'.__('updated', 'furui').'</strong></p></div>';
+			}
 		}
 
 		//vals

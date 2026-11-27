@@ -12,6 +12,16 @@ namespace Furui;
 
 class FileAudit
 {
+	public const VERIFIED_UPDATE = 'verified-update';
+	public const VERIFIED_MEDIA = 'verified-media';
+	public const VERIFIED_TRANSLATION = 'verified-translation';
+	public const BACKUP_CLEANUP = 'backup-cleanup';
+	public const INFORMATIONAL_CATEGORIES = [
+		self::VERIFIED_UPDATE,
+		self::VERIFIED_MEDIA,
+		self::VERIFIED_TRANSLATION,
+		self::BACKUP_CLEANUP,
+	];
 	// public
 	public static $modified_important_files_in_doc_root = array();
 	public static $increased_in_doc_root                = array();
@@ -22,6 +32,11 @@ class FileAudit
 	public static $modified_different_executables       = array();
 	public static $deleted_files                        = array();
 
+	public static $verified_plugin_updates = array();
+	public static $verified_media_uploads = array();
+	public static $verified_translations = array();
+	private static $backup_cleanup = array();
+
 	// public update date
 	public static $core_upgrade_datetime   = '';
 	public static $plugin_install_datetime = array();
@@ -29,6 +44,7 @@ class FileAudit
 	public static $theme_upgrade_datetime  = array();
 
 	// private files
+	private static $snapshot_time = 0;
 	private static $current_files  = array();
 	private static $past_files     = array();
 	private static $snapshot_dir   = 'furui';
@@ -69,30 +85,90 @@ class FileAudit
 		ABSPATH.'.htaccess',
 	);
 
+	public static function getFileChanges(): array
+	{
+		return array(
+			'level2-1' => self::$modified_important_files_in_doc_root,
+			'level2-2' => self::$increased_in_doc_root,
+			'level2-3' => self::$added_different_executables,
+			'level2-4' => self::$modified_different_executables,
+			'level2-5' => self::$deleted_files,
+			'level1-1' => self::$added_same_executables,
+			'level1-2' => self::$modified_same_executables,
+			'level1-3' => self::$added_modified_maybe_non_executables,
+			self::VERIFIED_UPDATE => self::$verified_plugin_updates,
+			self::VERIFIED_MEDIA => self::$verified_media_uploads,
+			self::VERIFIED_TRANSLATION => self::$verified_translations,
+			self::BACKUP_CLEANUP => self::$backup_cleanup,
+		);
+	}
+
+	/**
+	 * Each risk level appears at most once, even when several categories are present.
+	 */
+	public static function getRiskLevels(array $changes): array
+	{
+		$levels = array();
+		foreach ($changes as $category => $paths) {
+			if (empty($paths) || ! preg_match('/^level([12])-/', (string) $category, $matches)) {
+				continue;
+			}
+			$level = (int) $matches[1];
+			$levels[$level] = $level;
+		}
+		return array_values($levels);
+	}
+
 	/**
 	 * check
 	 * @return Void
 	 */
 	public static function check()
 	{
+		self::withAuditLock(static function () {
+			PluginUpdateEvidence::migrateLegacyEvidence();
+			self::runAudit();
+		});
+	}
+
+	private static function withAuditLock(callable $callback): void
+	{
+		global $wpdb;
+		static $running = false;
+		if ($running) return;
+		$lock = 'furui_' . substr(hash('sha256', DB_NAME . ':' . $wpdb->prefix), 0, 56);
+		$result = $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)', $lock));
+		if ((string) $result !== '1') {
+			if ($result === null) Option::update('furui_audit_failed', true);
+			return;
+		}
+		$running = true;
+		try {
+			$callback();
+		} finally {
+			$running = false;
+			$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+		}
+	}
+
+	private static function runAudit(): void
+	{
+		self::$verified_plugin_updates = array();
+		self::$verified_media_uploads = array();
+		self::$verified_translations = array();
+
 		// set past/current file list
-		static::setPastFiles();
-		static::scanCurrentFiles();
+		if (! self::setPastFiles() || ! self::scanCurrentFiles()) return;
 
 		// at the first run (= install)
 		if (empty(self::$past_files))
 		{
-			static::saveCurrentFiles();
-			static::deleteLegacyTransient();
+			self::finishAudit(false);
 			return;
 		}
 
 		// set update Year/Month/Date/Hour
 		static::setUpdateDatetime();
-
-		// record check time after get latest check time to compare
-		Option::update('furui_latest_check_time', self::dateString(time()));
-		Option::update('furui_latest_check_utime', self::getLocaltime(time()));
 
 		// check modified files
 		self::setModified();
@@ -112,26 +188,32 @@ class FileAudit
 		// Increasing and changing executables/non-executables files
 		self::setExecutables();
 
-		// nothing to notify and update log
-		if (empty(self::$modified_all + self::$added_all + self::$deleted_files))
-		{
-			static::saveCurrentFiles();
-			static::deleteLegacyTransient();
+		$hasUnverifiedChanges = ! empty(self::$modified_all + self::$added_all + self::$deleted_files);
+		$hasChanges = $hasUnverifiedChanges || self::$verified_plugin_updates || self::$verified_media_uploads || self::$verified_translations || self::$backup_cleanup;
+		if ($hasChanges && ! FileAuditDb::update()) {
+			Option::update('furui_audit_failed', true);
 			return;
 		}
 
-		// record result
-		Option::update('furui_latest_diff_found', true);
+		// A completed audit has a persisted snapshot and, if needed, a log entry.
+		if (self::finishAudit($hasUnverifiedChanges) && $hasChanges) {
+			FileAuditMail::sendmail();
+		}
+	}
 
-		// update log
-		FileAuditDb::update();
+	private static function finishAudit(bool $hasUnverifiedChanges): bool
+	{
+		if (! self::saveCurrentFiles()) {
+			Option::update('furui_audit_failed', true);
+			return false;
+		}
 
-		// send mail to notify
-		FileAuditMail::sendmail();
-
-		// update file snapshot after detecting and recording changes
-		static::saveCurrentFiles();
-		static::deleteLegacyTransient();
+		$now = time();
+		Option::update('furui_latest_check_time', self::dateString($now));
+		Option::update('furui_latest_check_utime', self::getLocaltime($now));
+		Option::update('furui_latest_diff_found', $hasUnverifiedChanges);
+		Option::update('furui_audit_failed', false);
+		return true;
 	}
 
 	/**
@@ -152,18 +234,36 @@ class FileAudit
 	 */
 	public static function setCurrentFiles()
 	{
-		static::scanCurrentFiles();
-		static::saveCurrentFiles();
-		static::deleteLegacyTransient();
+		self::withAuditLock(static function () {
+			self::createSnapshot();
+		});
 	}
 
-	/**
-	 * scan current files
-	 * @return Void
-	 */
-	private static function scanCurrentFiles()
+	private static function createSnapshot(): void
 	{
-		self::$current_files = self::simplify(self::scan(ABSPATH));
+		if (self::scanCurrentFiles() && ! self::saveCurrentFiles()) {
+			Option::update('furui_audit_failed', true);
+		}
+	}
+
+	public static function initializeSnapshot(): void
+	{
+		self::withAuditLock(static function () {
+			if (self::setPastFiles() && empty(self::$past_files)) {
+				self::createSnapshot();
+			}
+		});
+	}
+
+	private static function scanCurrentFiles(): bool
+	{
+		$files = self::scan(ABSPATH);
+		if ($files === null) {
+			Option::update('furui_audit_failed', true);
+			return false;
+		}
+		self::$current_files = self::simplify($files);
+		return true;
 	}
 
 	/**
@@ -178,11 +278,18 @@ class FileAudit
 		$json = wp_json_encode(self::$current_files);
 		if ( ! is_string($json)) return false;
 
-		return file_put_contents(
-			$path,
-			self::$snapshot_guard.$json,
-			LOCK_EX
-		) !== false;
+		$temporaryPath = dirname($path).'/'.wp_generate_uuid4().'.php';
+		$contents = self::$snapshot_guard.$json;
+		if (file_put_contents($temporaryPath, $contents, LOCK_EX) !== strlen($contents) ||
+			! rename($temporaryPath, $path)) {
+			if (is_file($temporaryPath)) {
+				unlink($temporaryPath);
+			}
+			return false;
+		}
+
+		Option::update('furui_snapshot_initialized', '1');
+		return true;
 	}
 
 	/**
@@ -230,47 +337,65 @@ class FileAudit
 	 * set past files
 	 * @return Void
 	 */
-	private static function setPastFiles()
+	private static function setPastFiles(): bool
 	{
-		$past_files = self::loadSnapshot();
-		if ( ! empty($past_files))
-		{
-			self::$past_files = $past_files;
-			return;
-		}
-
-		$legacy_files = get_transient('furui_file_list');
-		self::$past_files = is_array($legacy_files) ? self::normalizeFileList($legacy_files) : array();
-	}
-
-	/**
-	 * load snapshot
-	 * @return Array
-	 */
-	private static function loadSnapshot()
-	{
+		self::$snapshot_time = 0;
+		self::$past_files = array();
 		$path = self::getSnapshotFilePath();
-		if (empty($path) || ! is_readable($path)) return array();
+		if (!$path) return self::snapshotFailure();
 
-		$contents = file_get_contents($path);
-		if ( ! is_string($contents)) return array();
-
-		if (strpos($contents, self::$snapshot_guard) === 0)
-		{
-			$contents = substr($contents, strlen(self::$snapshot_guard));
+		if (file_exists($path) || is_link($path)) {
+			if (is_link($path) || !is_file($path) || !is_readable($path)) {
+				return self::snapshotFailure();
+			}
+			$contents = @file_get_contents($path);
+			$mtime = @filemtime($path);
+			if (!is_string($contents) || $mtime === false) return self::snapshotFailure();
+			if (strpos($contents, self::$snapshot_guard) === 0) {
+				$contents = substr($contents, strlen(self::$snapshot_guard));
+			}
+			$files = json_decode($contents, true);
+			if (!self::validSnapshot($files)) return self::snapshotFailure();
+			self::$past_files = self::normalizeFileList($files);
+			self::$snapshot_time = $mtime;
+			Option::update('furui_snapshot_initialized', '1');
+			return true;
 		}
 
-		$files = json_decode($contents, true);
-		return is_array($files) ? self::normalizeFileList($files) : array();
+		if (get_option('furui_snapshot_initialized')) return self::snapshotFailure();
+
+		// Import legacy state only before a file-based snapshot has been established.
+		$legacy = get_option('furui_storage_version') === '1'
+			? get_option('_transient_furui_file_list')
+			: get_transient('furui_file_list');
+		if ($legacy !== false) {
+			if (!self::validSnapshot($legacy)) return self::snapshotFailure();
+			self::$past_files = self::normalizeFileList($legacy);
+			return true;
+		}
+
+		return !get_option('furui_latest_check_time') || self::snapshotFailure();
 	}
 
-	/**
-	 * delete legacy transient
-	 * @return Void
-	 */
-	private static function deleteLegacyTransient()
+	private static function validSnapshot($files): bool
 	{
-		delete_transient('furui_file_list');
+		if (!is_array($files) || !$files) return false;
+		foreach ($files as $path => $meta) {
+			if (!is_string($path) || strpos($path, ABSPATH) !== 0) return false;
+			if (is_array($meta)) {
+				if (!isset($meta['mtime']) || !is_numeric($meta['mtime'])) return false;
+				if (isset($meta['type']) && !in_array($meta['type'], ['file', 'dir', 'link'], true)) return false;
+			} elseif (!is_numeric($meta)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static function snapshotFailure(): bool
+	{
+		Option::update('furui_audit_failed', true);
+		return false;
 	}
 
 	/**
@@ -335,18 +460,18 @@ class FileAudit
 	 * scan
 	 * thx https://php-archive.net/php/file-tree/
 	 * @param String $dir
-	 * @return Array
+	 * @return array|null Null indicates an incomplete scan.
 	 */
-	private static function scan($dir)
+	private static function scan($dir): ?array
 	{
 		$list = array();
-		$files = scandir($dir);
+		$files = @scandir($dir);
+		if ($files === false) return null;
 		foreach($files as $file){
-			if($file == '.' || $file == '..')
-			{
-				continue;
-			}
-			else if (is_link($dir.$file))
+			if ($file === '.' || $file === '..') continue;
+			if (@lstat($dir.$file) === false) return null;
+
+			if (is_link($dir.$file))
 			{
 				if (self::isSnapshotPath($dir.$file)) continue;
 				$list[$dir.$file] = self::getFileMeta($dir.$file);
@@ -360,7 +485,9 @@ class FileAudit
 			{
 				if (self::isSnapshotPath($dir.$file.DIRECTORY_SEPARATOR)) continue;
 				$list[$dir.$file.DIRECTORY_SEPARATOR] = self::getFileMeta($dir.$file);
-				$list = array_merge($list, self::scan($dir.$file.DIRECTORY_SEPARATOR));
+				$children = self::scan($dir.$file.DIRECTORY_SEPARATOR);
+				if ($children === null) return null;
+				$list += $children;
 			}
 		}
 		return $list;
@@ -643,13 +770,23 @@ class FileAudit
 			// ignore deleted files
 			if ( ! array_key_exists($past_file_path, self::$current_files)) continue;
 
-			// ignore directory
-			// Folder updates are not checked because they are affected by updates to content such as images.
-			if (is_dir($past_file_path)) continue;
-
 			$current_file_meta = self::$current_files[$past_file_path];
+			// Directory mtimes change when children change. Links have their own metadata.
+			if ($past_file_meta['type'] === 'dir' && $current_file_meta['type'] === 'dir') continue;
 			if ( ! self::isChangedMeta($past_file_meta, $current_file_meta)) continue;
 			$current_file_mtime = self::getMetaMtime($current_file_meta);
+
+			if (
+				$past_file_meta['type'] === 'file' &&
+				TranslationUpdateEvidence::matchesFile($past_file_path, $current_file_meta, self::$snapshot_time)
+			) {
+				self::$verified_translations[$past_file_path] = $current_file_mtime;
+				continue;
+			}
+			if (PluginUpdateEvidence::forChange($past_file_path, $past_file_meta, $current_file_meta, self::$snapshot_time)) {
+				self::$verified_plugin_updates[$past_file_path] = $current_file_mtime;
+				continue;
+			}
 
 			// set modified_all
 			self::$modified_all[$past_file_path] = $current_file_mtime;
@@ -717,6 +854,21 @@ class FileAudit
 		foreach (self::$added_all as $file_path => $file_meta)
 		{
 			$file_mtime = self::getMetaMtime($file_meta);
+			if (TranslationUpdateEvidence::matchesFile($file_path, $file_meta, self::$snapshot_time)) {
+				self::$verified_translations[$file_path] = $file_mtime;
+				unset(self::$added_all[$file_path]);
+				continue;
+			}
+			if (MediaUploadEvidence::matchesAddition($file_path, $file_meta, self::$snapshot_time)) {
+				self::$verified_media_uploads[$file_path] = $file_mtime;
+				unset(self::$added_all[$file_path]);
+				continue;
+			}
+			if (PluginUpdateEvidence::forChange($file_path, null, $file_meta, self::$snapshot_time)) {
+				self::$verified_plugin_updates[$file_path] = $file_mtime;
+				unset(self::$added_all[$file_path]);
+				continue;
+			}
 			self::$added_all[$file_path] = $file_mtime;
 
 			// set modified_same or modified_different
@@ -740,9 +892,26 @@ class FileAudit
 	 */
 	private static function setDeleted()
 	{
-		self::$deleted_files = self::fileListToMtimes(
-			array_diff_key(self::$past_files, self::$current_files)
-		);
+		self::$deleted_files = array();
+		self::$backup_cleanup = array();
+		$backupDirectory = trailingslashit(WP_CONTENT_DIR) . 'upgrade-temp-backup/plugins';
+		foreach (array_diff_key(self::$past_files, self::$current_files) as $path => $meta) {
+			$mtime = self::getMetaMtime($meta);
+			if (
+				$path === $backupDirectory . '/' &&
+				$meta['type'] === 'dir' &&
+				! file_exists($backupDirectory) &&
+				! is_link($backupDirectory)
+			) {
+				self::$backup_cleanup[$path] = $mtime;
+				continue;
+			}
+			if (PluginUpdateEvidence::forChange($path, $meta, null, self::$snapshot_time)) {
+				self::$verified_plugin_updates[$path] = $mtime;
+				continue;
+			}
+			self::$deleted_files[$path] = $mtime;
+		}
 	}
 
 	/**
@@ -774,50 +943,18 @@ class FileAudit
 	 */
 	private static function isSameDatetime($file_path, $file_mtime)
 	{
-		$is_same = null;
-
-		// check plugin install
-		foreach (self::$plugin_install_datetime as $plugin_name => $install_date)
-		{
-			$haystack = WP_PLUGIN_DIR.'/'.dirname($file_path);
-			$needle = '/'.$plugin_name;
-			// use upgrade check not install check when upgrade record exists
-			if (array_key_exists($plugin_name, self::$plugin_upgrade_datetime)) continue;
-			if (strpos($haystack, $needle) === false) continue;
-			$is_same = self::isWithinAFewMinutes($file_mtime, $install_date);
-		}
-
-		// error_log('----');
-		// error_log(is_null($is_same) ? 'null' : 'not null');
-
-		// check plugin update
-		if (is_null($is_same))
-		{
-			foreach (self::$plugin_upgrade_datetime as $plugin_name => $upgrade_date)
-			{
-				$haystack = WP_PLUGIN_DIR.'/'.dirname($file_path);
-				$needle = '/'.$plugin_name;
-				if (strpos($haystack, $needle) === false) continue;
-				$is_same = self::isWithinAFewMinutes($file_mtime, $upgrade_date);
+		foreach (self::$theme_upgrade_datetime as $themeName => $date) {
+			$themePath = trailingslashit(get_theme_root($themeName)) . $themeName . '/';
+			if (strpos($file_path, $themePath) === 0) {
+				return self::isWithinAFewMinutes($file_mtime, $date);
 			}
 		}
 
-		// check theme update
-		if (is_null($is_same))
-		{
-			foreach (self::$theme_upgrade_datetime as $theme_name => $upgrade_date)
-			{
-				if (strpos($file_path, '/'.$theme_name) === false) continue;
-				$is_same = self::isWithinAFewMinutes($file_mtime, $upgrade_date);
-			}
-		}
-
-		// maybe core update
-		$is_same = is_null($is_same) ?
-						 self::isWithinAFewMinutes($file_mtime, self::$core_upgrade_datetime) :
-						 $is_same;
-
-		return $is_same;
+		// The core timestamp applies only to core-managed files.
+		$relative = substr($file_path, strlen(ABSPATH));
+		$isCore = strpos($relative, 'wp-admin/') === 0
+			|| strpos($relative, 'wp-includes/') === 0;
+		return $isCore && self::isWithinAFewMinutes($file_mtime, self::$core_upgrade_datetime);
 	}
 
 	/**

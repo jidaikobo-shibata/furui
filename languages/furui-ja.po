@@ -145,3 +145,21 @@ msgstr "テーマの最終更新日時"
 
 msgid "Last update datetime of WordPress"
 msgstr "WordPressの最終更新日時"
+
+msgid "Changes verified against the plugin update package"
+msgstr "プラグインの更新パッケージと照合できた変更"
+
+msgid "Images verified against WordPress media processing"
+msgstr "WordPressのメディア処理と照合できた画像"
+
+msgid "Enter a positive whole number of days to keep audit logs."
+msgstr "監査ログの保存日数は正の整数で入力してください。"
+
+msgid "The last audit did not complete. The comparison snapshot was not updated."
+msgstr "前回の監査は完了しませんでした。比較基準は更新されていません。"
+
+msgid "Changes verified against the translation update package"
+msgstr "翻訳の更新パッケージと照合できた変更"
+
+msgid "Temporary plugin backup directory removed"
+msgstr "更新用プラグイン一時バックアップディレクトリの削除"

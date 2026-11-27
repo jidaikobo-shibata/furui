@@ -5,7 +5,7 @@ Tags: security
 Requires PHP: 7.4
 Requires at least: 6.2
 Tested up to: 6.2
-Stable tag: 6.2
+Stable tag: 1.1.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -49,6 +49,24 @@ With 'Ignore path that specified strings included', you can exclude file paths t
 not yet.
 
 == Changelog ==
+
+= 1.1.4 =
+
+* Keep plugin translation changes verified against the applied language pack in the audit log without including them in warning emails.
+
+= 1.1.3 =
+
+* Preserve the comparison snapshot after incomplete scans and retain settings on reactivation.
+* Guard audit log retention, detect changes to directory symlinks, and use the highest risk in email subjects.
+
+= 1.1.2 =
+
+* Keep package-verified plugin updates and verified WordPress media additions in the audit log without sending warning emails for those changes.
+
+= 1.1.1 =
+
+* Preserve legacy audit logs and the existing file comparison baseline when upgrading.
+* Keep legacy audit data out of WordPress option autoload.
 
 = 1.0.0 =
 

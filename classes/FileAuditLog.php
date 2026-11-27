@@ -29,24 +29,10 @@ class FileAuditLog
 		{
 			$logs[$date]['count'] = count($times);
 
-			foreach ($times as $time => $levels)
-			{
-				foreach ($levels as $level_str => $files)
-				{
-					if (empty($files)) continue;
-					$level = intval(substr($level_str, 5, 6));
-
-					// time risk
-					if ( ! isset($logs[$date][$time]['risk'])) $logs[$date][$time]['risk'] = 0;
-					if ($logs[$date][$time]['risk'] <= $level)
-					{
-						$logs[$date][$time]['risk'] = $level;
-					}
-
-					// date risk
-					if (isset($logs[$date]['risk']) && $logs[$date]['risk'] >= $level) continue;
-					$logs[$date]['risk'] = $level;
-				}
+			foreach ($times as $time => $changes) {
+				$risk = max(array_merge(array(0), FileAudit::getRiskLevels($changes)));
+				$logs[$date][$time]['risk'] = $risk;
+				$logs[$date]['risk'] = max($logs[$date]['risk'] ?? 0, $risk);
 			}
 		}
 

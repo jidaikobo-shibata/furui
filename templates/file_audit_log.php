@@ -58,7 +58,7 @@ if($logs):
 			$log_html.= '<tr>';
 			$log_html.= '<th>'.esc_html__('Install datetime of plugins', 'furui').'</th>';
 			$log_html.= '<td>';
-			if (isset($records['plugin_install_datetime'])):
+			if (is_array($records['plugin_install_datetime'] ?? null)):
 				$log_html.= '<ul class="disc">';
 				foreach ($records['plugin_install_datetime'] as $k => $v):
 					$log_html.= '<li>'.esc_html($k).' ('.esc_html($v).')</li>';
@@ -72,7 +72,7 @@ if($logs):
 			$log_html.= '<tr>';
 			$log_html.= '<th>'.esc_html__('Last update datetime of plugins', 'furui').'</th>';
 			$log_html.= '<td>';
-			if (isset($records['plugin_upgrade_datetime'])):
+			if (is_array($records['plugin_upgrade_datetime'] ?? null)):
 				$log_html.= '<ul class="disc">';
 				foreach ($records['plugin_upgrade_datetime'] as $k => $v):
 					$log_html.= '<li>'.esc_html($k).' ('.esc_html($v).')</li>';
@@ -86,7 +86,7 @@ if($logs):
 			$log_html.= '<tr>';
 			$log_html.= '<th>'.esc_html__('Last update datetime of themes', 'furui').'</th>';
 			$log_html.= '<td>';
-			if (isset($records['theme_upgrade_datetime'])):
+			if (is_array($records['theme_upgrade_datetime'] ?? null)):
 				$log_html.= '<ul class="disc">';
 				foreach ($records['theme_upgrade_datetime'] as $k => $v):
 					$log_html.= '<li>'.esc_html($k).' ('.esc_html($v).')</li>';
@@ -99,9 +99,21 @@ if($logs):
 
 			// each level - ugly...
 			foreach ($records as $level => $paths):
-				if (strpos($level, 'level') === false) continue;
+				if (! in_array($level, \Furui\FileAudit::INFORMATIONAL_CATEGORIES, true) && strpos($level, 'level') !== 0) continue;
 				if (empty($paths)) continue;
 				$log_html.= '<section class="furui_section_risk furui_risk_'.esc_attr($level).'">';
+				if ($level === \Furui\FileAudit::VERIFIED_UPDATE):
+					$log_html.= '<h4 class="furui_risk_heading">'.esc_html__('Changes verified against the plugin update package', 'furui').'</h4>';
+				endif;
+				if ($level === \Furui\FileAudit::VERIFIED_MEDIA):
+					$log_html.= '<h4 class="furui_risk_heading">'.esc_html__('Images verified against WordPress media processing', 'furui').'</h4>';
+				endif;
+				if ($level === \Furui\FileAudit::VERIFIED_TRANSLATION):
+					$log_html.= '<h4 class="furui_risk_heading">'.esc_html__('Changes verified against the translation update package', 'furui').'</h4>';
+				endif;
+				if ($level === \Furui\FileAudit::BACKUP_CLEANUP):
+					$log_html.= '<h4 class="furui_risk_heading">'.esc_html__('Temporary plugin backup directory removed', 'furui').'</h4>';
+				endif;
 				foreach (\Furui\Option::$conditions as $category => $conditions):
 					if ( ! isset($conditions[$level])) continue;
 					$log_html.= '<h4 class="furui_risk_heading dashicons-before dashicons-warning">';
